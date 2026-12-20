@@ -2,6 +2,25 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+if __package__:
+    from .analysis.passing_engine import analyze_passing_options
+    from .analysis.scenario_engine import generate_scenarios
+    from .analysis.schemas import (
+        PassingOptionsRequest,
+        PassingOptionsResponse,
+        ScenarioRequest,
+        ScenarioResponse,
+    )
+else:
+    from analysis.scenario_engine import generate_scenarios
+    from analysis.passing_engine import analyze_passing_options
+    from analysis.schemas import (
+        PassingOptionsRequest,
+        PassingOptionsResponse,
+        ScenarioRequest,
+        ScenarioResponse,
+    )
+
 app = FastAPI(
     title="TacticalLab API",
     description="AI-Assisted Football Tactical Scenario Simulator",
@@ -11,7 +30,10 @@ app = FastAPI(
 # Allow requests from our React frontend
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173"],
+    allow_origins=[
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -32,3 +54,23 @@ def health_check():
         "status": "healthy",
         "project": "TacticalLab"
     }
+
+
+@app.post(
+    "/analyze/passing-options",
+    response_model=PassingOptionsResponse,
+)
+def analyze_passing_options_endpoint(
+    request: PassingOptionsRequest,
+) -> PassingOptionsResponse:
+    return analyze_passing_options(request)
+
+
+@app.post(
+    "/analyze/scenarios",
+    response_model=ScenarioResponse,
+)
+def analyze_scenarios_endpoint(
+    request: ScenarioRequest,
+) -> ScenarioResponse:
+    return generate_scenarios(request)
