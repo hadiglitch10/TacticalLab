@@ -21,6 +21,7 @@ GitHub may offer default Status options when the project is created; edit them t
 ## How to use the board
 
 - **Backlog:** Keep rough ideas here. Clarify an idea in an Issue before anyone starts it.
+- **Creating an Issue:** Choose the matching template and fill in the objective, expected result, acceptance criteria, relevant area, and testing requirements. Keep it small enough for a contributor to pick up.
 - **Ready:** Put small, clear Issues here when they are ready for a volunteer. No one is assigned until they choose it.
 - **In Progress:** The contributor assigns themselves to the Issue and moves it here. A short comment about their plan helps avoid duplicate work.
 - **In Review:** When a pull request is opened, link the Issue and move it here. Ask another contributor to review when available.
