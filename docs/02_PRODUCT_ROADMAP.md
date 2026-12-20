@@ -19,13 +19,17 @@ This is a direction, not a deadline-based commitment.
 - Backend tests
 
 ## Phase 3 — Tactical Scenario Engine
-**Status: Not started; proposed work**
-- Generate alternative hypothetical passing sequences
-- Initial proposed depth: up to three passes
-- Recalculate options at each hypothetical step
-- Track lane status and blockers
-- Avoid duplicate or invalid sequences
-- Compare scenarios
+**Status: MVP implemented**
+- Generate deterministic passing sequences up to three passes deep
+- Recalculate options at each step using static player positions
+- Prevent repeating Build-up players within a sequence
+- Exclude zero/effectively-zero distance passes
+- Return pass details, lane status, and potential blockers
+- Limit responses to 200 scenarios and report when more are available
+- FastAPI `POST /analyze/scenarios` endpoint
+- Backend engine and API tests
+
+Scenario scoring, comparison, and frontend integration remain future work.
 
 ## Phase 4 — AI Integration
 **Status: Planned**

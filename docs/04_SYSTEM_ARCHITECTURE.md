@@ -16,6 +16,7 @@ FastAPI backend
   - Pydantic schemas
   - Analysis modules
       - Passing options engine
+      - Scenario generation engine
 ```
 
 ## Responsibilities
@@ -36,6 +37,15 @@ Interpret natural-language instructions and explain grounded engine results. It 
 4. Backend validates input and calculates passing options.
 5. Backend returns structured JSON.
 6. Frontend displays the response.
+
+## Scenario-generation flow
+1. The caller sends the ball position and player positions to `POST /analyze/scenarios`.
+2. The scenario engine uses passing-options analysis to find the initial passer and eligible receivers.
+3. It explores receiver options depth-first, recalculating each pass from the previous receiver's unchanged position.
+4. It excludes zero/effectively-zero distance passes and returns at most 200 sequences up to three passes long, without repeating a Build-up player. Each pass includes the existing lane and blocker analysis.
+5. The response's `truncated` flag is true only if another valid sequence exists beyond the result limit.
+
+The scenario endpoint is available in the backend; the frontend does not yet call it.
 
 ## Architecture rules
 - Keep reusable calculations in backend modules.

@@ -1,6 +1,7 @@
 
 import { useEffect, useState } from "react";
 import "./App.css";
+import FootballPitch from "./components/FootballPitch";
 
 function App() {
   const [backendStatus, setBackendStatus] = useState("checking");
@@ -14,7 +15,9 @@ function App() {
         return response.json();
       })
       .then((data) => {
-        setBackendStatus(data.status === "healthy" ? "connected" : "error");
+        setBackendStatus(
+          data.status === "healthy" ? "connected" : "error"
+        );
       })
       .catch(() => {
         setBackendStatus("disconnected");
@@ -22,16 +25,32 @@ function App() {
   }, []);
 
   return (
-    <main>
-      <h1>TacticalLab</h1>
-      <p>AI-Assisted Football Tactical Scenario Simulator</p>
+    <main className="app">
+      <header className="app-header">
+        <div>
+          <h1>TacticalLab</h1>
+          <p>AI-Assisted Football Tactical Scenario Simulator</p>
+        </div>
 
-      <h2>Backend Connection</h2>
+        <div className="backend-status">
+          <span
+            className={`status-indicator ${backendStatus}`}
+          />
+          <span>
+            {backendStatus === "checking" && "Checking backend..."}
+            {backendStatus === "connected" && "Backend Connected"}
+            {backendStatus === "disconnected" && "Backend Disconnected"}
+            {backendStatus === "error" && "Backend Error"}
+          </span>
+        </div>
+      </header>
 
-      {backendStatus === "checking" && <p>Checking connection...</p>}
-      {backendStatus === "connected" && <p>Backend connected successfully!</p>}
-      {backendStatus === "disconnected" && <p>Backend is disconnected.</p>}
-      {backendStatus === "error" && <p>Backend returned an unexpected response.</p>}
+      <section className="tactical-section">
+        <h2>Tactical Board</h2>
+        <p>Build and explore football tactical scenarios.</p>
+
+        <FootballPitch />
+      </section>
     </main>
   );
 }
