@@ -10,11 +10,11 @@ function Ball({ x, y, onPointerDown }) {
         cx={x}
         cy={y}
         r="10"
-        fill="white"
-        stroke="#111827"
-        strokeWidth="2"
+        fill="#F4F7F0"
+        stroke="#101511"
+        strokeWidth="2.5"
       />
-      <circle cx={x} cy={y} r="3" fill="#111827" />
+      <circle cx={x} cy={y} r="3" fill="#101511" />
     </g>
   );
 }

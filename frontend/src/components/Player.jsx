@@ -1,7 +1,8 @@
 
 function Player({ number, team, x, y, onPointerDown }) {
   const teamColor =
-    team === "build-up" ? "#F59E0B" : "#3B82F6";
+    team === "build-up" ? "#C7F36B" : "#4C9BFF";
+  const textColor = team === "build-up" ? "#14200A" : "#07172B";
 
   return (
     <g
@@ -14,15 +15,15 @@ function Player({ number, team, x, y, onPointerDown }) {
         cy={y}
         r="19"
         fill={teamColor}
-        stroke="white"
-        strokeWidth="2"
+        stroke={team === "build-up" ? "#E3FFAA" : "#A7D1FF"}
+        strokeWidth="1.5"
       />
 
       <text
         x={x}
         y={y + 5}
         textAnchor="middle"
-        fill="white"
+        fill={textColor}
         fontSize="14"
         fontWeight="bold"
         pointerEvents="none"
