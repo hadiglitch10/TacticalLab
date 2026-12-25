@@ -5,6 +5,8 @@ import Ball from "./Ball";
 
 const PASSING_ANALYSIS_URL =
   "http://127.0.0.1:8000/analyze/passing-options";
+const SCENARIO_ANALYSIS_URL =
+  "http://127.0.0.1:8000/analyze/scenarios";
 
 function FootballPitch() {
   // Ball state
@@ -55,10 +57,16 @@ function FootballPitch() {
   const [passingAnalysis, setPassingAnalysis] = useState(null);
   const [analysisStatus, setAnalysisStatus] = useState("loading");
   const [analysisError, setAnalysisError] = useState("");
+  const [scenarioResult, setScenarioResult] = useState(null);
+  const [scenarioStatus, setScenarioStatus] = useState("idle");
+  const [scenarioError, setScenarioError] = useState("");
+  const [selectedScenarioIndex, setSelectedScenarioIndex] = useState(null);
 
   // Dragging state
   const svgRef = useRef(null);
   const analysisRequestId = useRef(0);
+  const scenarioRequestId = useRef(0);
+  const scenarioRequestController = useRef(null);
   const selectedPassingTargetRef = useRef("auto");
   const [draggingPlayer, setDraggingPlayer] = useState(null);
 
@@ -73,6 +81,87 @@ function FootballPitch() {
     setAnalysisStatus("loading");
     setAnalysisError("");
   }
+
+  function invalidateScenarioAnalysis() {
+    scenarioRequestId.current += 1;
+    scenarioRequestController.current?.abort();
+    scenarioRequestController.current = null;
+    setScenarioResult(null);
+    setScenarioStatus("idle");
+    setScenarioError("");
+    setSelectedScenarioIndex(null);
+  }
+
+  async function generateScenarios() {
+    const requestId = ++scenarioRequestId.current;
+    scenarioRequestController.current?.abort();
+    const controller = new AbortController();
+    scenarioRequestController.current = controller;
+    const requestSnapshot = {
+      ball_position: { ...ballPosition },
+      players: players.map((player) => ({ ...player })),
+    };
+
+    setScenarioResult(null);
+    setSelectedScenarioIndex(null);
+    setScenarioError("");
+    setScenarioStatus("loading");
+
+    try {
+      const response = await fetch(SCENARIO_ANALYSIS_URL, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(requestSnapshot),
+        signal: controller.signal,
+      });
+
+      if (!response.ok) {
+        throw new Error(
+          `Scenario request failed (HTTP ${response.status}).`
+        );
+      }
+
+      const result = await response.json();
+      if (
+        controller.signal.aborted ||
+        requestId !== scenarioRequestId.current
+      ) {
+        return;
+      }
+
+      setScenarioResult(result);
+      setScenarioStatus("ready");
+    } catch (error) {
+      if (
+        controller.signal.aborted ||
+        requestId !== scenarioRequestId.current
+      ) {
+        return;
+      }
+
+      setScenarioResult(null);
+      setScenarioStatus("error");
+      setScenarioError(
+        error instanceof Error
+          ? error.message
+          : "Unable to load scenarios."
+      );
+    } finally {
+      if (requestId === scenarioRequestId.current) {
+        scenarioRequestController.current = null;
+      }
+    }
+  }
+
+  useEffect(
+    () => () => {
+      scenarioRequestId.current += 1;
+      scenarioRequestController.current?.abort();
+    },
+    []
+  );
 
   // Start dragging a player
   function handlePlayerPointerDown(event, number, team) {
@@ -120,6 +209,7 @@ function FootballPitch() {
     // Move ball
     if (isDraggingBall) {
       invalidatePassingAnalysis();
+      invalidateScenarioAnalysis();
       setBallPosition(newPosition);
 
       return;
@@ -127,6 +217,7 @@ function FootballPitch() {
 
     // Move player
     invalidatePassingAnalysis();
+    invalidateScenarioAnalysis();
     const updatedPlayers = players.map((player) =>
       player.number === draggingPlayer.number &&
       player.team === draggingPlayer.team
@@ -285,6 +376,44 @@ const selectedPassingOption =
       ) ?? passingOptions[0] ?? null;
 const passingTarget = selectedPassingOption?.receiver ?? null;
 
+const scenarios = scenarioResult?.scenarios ?? [];
+const selectedScenario =
+  selectedScenarioIndex === null
+    ? null
+    : scenarios[selectedScenarioIndex] ?? null;
+const selectedScenarioPasses =
+  selectedScenario?.passes
+    .map((pass, index) => {
+      const receiver = players.find(
+        (player) =>
+          player.team === "build-up" &&
+          player.number === pass.receiver_number
+      );
+      const previousReceiver =
+        index === 0
+          ? null
+          : players.find(
+              (player) =>
+                player.team === "build-up" &&
+                player.number ===
+                  selectedScenario.passes[index - 1].receiver_number
+            );
+
+      if (!receiver || (index > 0 && !previousReceiver)) {
+        return null;
+      }
+
+      return {
+        ...pass,
+        order: index + 1,
+        startX: index === 0 ? ballPosition.x : previousReceiver.x,
+        startY: index === 0 ? ballPosition.y : previousReceiver.y,
+        endX: receiver.x,
+        endY: receiver.y,
+      };
+    })
+    .filter((pass) => pass !== null) ?? [];
+
 const passingLaneBlocker =
   selectedPassingOption?.blocker_number !== null &&
   selectedPassingOption?.blocker_number !== undefined
@@ -323,15 +452,18 @@ const pressureLevel =
 
   // Render
   return (
-    <>
-      {/* Analysis Panel */}
-
-
-<div className="analysis-panel">
-  <h3>Ball Proximity Analysis</h3>
+    <div className="tactical-workspace">
+      <aside className="analysis-panel" id="passing-analysis" aria-labelledby="analysis-title">
+  <div className="panel-heading">
+    <div>
+      <span className="eyebrow">LIVE READOUT</span>
+      <h2 id="analysis-title">Passing Analysis</h2>
+    </div>
+    <span className={`analysis-indicator ${analysisStatus}`} aria-hidden="true" />
+  </div>
 
   {nearestBuildUpPlayer && (
-    <p>
+    <p className="proximity-row">
       Build-up: Player #{nearestBuildUpPlayer.number}
       {" — "}
       {nearestBuildUpPlayer.distance.toFixed(1)} units
@@ -339,31 +471,35 @@ const pressureLevel =
   )}
 
   {nearestPressPlayer && (
-    <p>
+    <p className="proximity-row">
       High Press: Player #{nearestPressPlayer.number}
       {" — "}
       {nearestPressPlayer.distance.toFixed(1)} units
     </p>
   )}
 
-  <p>
-    Closest Team: <strong>{closestTeam}</strong>
-  </p>
+  <div className="pressure-summary">
+    <div className="metric-row">
+      <span>Closest team</span>
+      <strong>{closestTeam}</strong>
+    </div>
+    <div className="metric-row">
+      <span>Pressure level</span>
+      <strong>{pressureLevel}</strong>
+    </div>
+    <div className="metric-row">
+      <span>Pressure distance</span>
+      <strong>
+        {pressureDistance !== null
+          ? `${pressureDistance.toFixed(1)} units`
+          : "N/A"}
+      </strong>
+    </div>
+  </div>
 
-  <p>
-    Pressure Level: <strong>{pressureLevel}</strong>
-  </p>
-
-  <p>
-    Pressure Distance:{" "}
-    {pressureDistance !== null
-      ? `${pressureDistance.toFixed(1)} units`
-      : "N/A"}
-  </p>
-
-  <hr />
-
-  <h3>Passing Lane Analysis</h3>
+  <div className="panel-section-heading">
+    <h3>Selected passing lane</h3>
+  </div>
   {analysisStatus === "loading" && (
     <p role="status">Analyzing passing options...</p>
   )}
@@ -393,41 +529,36 @@ const pressureLevel =
   </div>
 
   {analysisStatus === "ready" && passingTarget ? (
-    <>
-      <p>Target: Player #{passingTarget.number}</p>
-
-      <p>
-        Passing Lane:{" "}
-        <strong>
+    <div className="selected-lane-summary">
+      <div className="metric-row">
+        <span>Target</span>
+        <strong>Player #{passingTarget.number}</strong>
+      </div>
+      <div className="metric-row">
+        <span>Lane status</span>
+        <strong className={passingLaneBlocker ? "blocked-text" : "open-text"}>
           {selectedPassingOption.lane_status}
         </strong>
-      </p>
-
+      </div>
       {passingLaneBlocker && (
-        <p>
-          Potential Blocker: #{passingLaneBlocker.number}
-          {" — "}
-          {passingLaneBlocker.laneDistance.toFixed(1)} units
-        </p>
+        <div className="metric-row">
+          <span>Potential blocker</span>
+          <strong>
+            #{passingLaneBlocker.number} · {passingLaneBlocker.laneDistance.toFixed(1)} units
+          </strong>
+        </div>
       )}
-    </>
+    </div>
   ) : analysisStatus === "ready" ? (
-    <p>No passing target available.</p>
+    <p className="empty-state">No passing target available.</p>
   ) : null}
 
-  <h4>Passing Lane Legend</h4>
-  <p>
-    <span style={{ color: "#EAB308" }}>Yellow</span>
-    {" — "}No nearby defender
-  </p>
-  <p>
-    <span style={{ color: "#EF4444" }}>Red</span>
-    {" — "}Potentially blocked
-  </p>
-
-  <hr />
-
-  <h3>Passing Options</h3>
+  <div className="panel-section-heading options-heading">
+    <h3>Passing options</h3>
+    {analysisStatus === "ready" && (
+      <span className="option-count">{passingOptions.length}</span>
+    )}
+  </div>
   <p className="passing-options-note">
     Geometric lane assessment only; an open lane does not guarantee a
     successful pass.
@@ -477,13 +608,130 @@ const pressureLevel =
       })}
     </ul>
   ) : analysisStatus === "ready" ? (
-    <p>No eligible passing options available.</p>
+    <p className="empty-state">No eligible passing options available.</p>
   ) : null}
-</div>
 
+  <div className="panel-section-heading scenario-heading">
+    <h3>Scenario Explorer</h3>
+    {scenarioStatus === "ready" && (
+      <span className="option-count">{scenarios.length}</span>
+    )}
+  </div>
+  <p className="scenario-disclaimer">
+    Hypothetical passing sequences based on static player positions; not match
+    predictions.
+  </p>
+  <button
+    type="button"
+    className="scenario-generate-button"
+    onClick={generateScenarios}
+    disabled={scenarioStatus === "loading"}
+  >
+    {scenarioStatus === "loading" ? "Generating..." : "Generate scenarios"}
+  </button>
 
-      {/* Football Pitch */}
-      <div className="pitch-container">
+  {scenarioStatus === "loading" && (
+    <p className="empty-state" role="status">
+      Generating scenarios for the current board...
+    </p>
+  )}
+  {scenarioStatus === "error" && (
+    <p className="scenario-error" role="alert">
+      Scenario analysis unavailable: {scenarioError}
+    </p>
+  )}
+  {scenarioStatus === "ready" && scenarios.length === 0 && (
+    <p className="empty-state">
+      No valid passing sequences found for these positions.
+    </p>
+  )}
+  {scenarioStatus === "ready" && scenarios.length > 0 && (
+    <>
+      {scenarioResult.truncated && (
+        <p className="scenario-truncated" role="status">
+          Showing the first 200 scenarios. Additional valid scenarios were
+          omitted.
+        </p>
+      )}
+      <ul className="scenario-list">
+        {scenarios.map((scenario, index) => (
+          <li key={index}>
+            <button
+              type="button"
+              className={`scenario-option${
+                selectedScenarioIndex === index ? " selected" : ""
+              }`}
+              aria-pressed={selectedScenarioIndex === index}
+              onClick={() => setSelectedScenarioIndex(index)}
+            >
+              <strong>
+                Scenario {index + 1} · {scenario.passes.length}{" "}
+                {scenario.passes.length === 1 ? "pass" : "passes"}
+              </strong>
+              <span>
+                {scenario.player_sequence
+                  .map((number) => `#${number}`)
+                  .join(" → ")}
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      {selectedScenario && (
+        <ol className="scenario-pass-list" aria-label="Selected scenario passes">
+          {selectedScenario.passes.map((pass, index) => (
+            <li key={`${pass.passer_number}-${pass.receiver_number}-${index}`}>
+              <div className="scenario-pass-heading">
+                <strong>Pass {index + 1}</strong>
+                <span
+                  className={`passing-option-status ${
+                    pass.lane_status === "Potentially Blocked"
+                      ? "blocked"
+                      : "open"
+                  }`}
+                >
+                  {pass.lane_status}
+                </span>
+              </div>
+              <div className="scenario-pass-details">
+                <span>Passer: #{pass.passer_number}</span>
+                <span>Receiver: #{pass.receiver_number}</span>
+                <span>Distance: {pass.receiver_distance.toFixed(1)} units</span>
+                {pass.blocker_number !== null &&
+                  pass.blocker_number !== undefined && (
+                    <span>
+                      Potential blocker: #{pass.blocker_number}
+                      {pass.blocker_distance !== null &&
+                      pass.blocker_distance !== undefined
+                        ? ` · ${pass.blocker_distance.toFixed(1)} units`
+                        : ""}
+                    </span>
+                  )}
+              </div>
+            </li>
+          ))}
+        </ol>
+      )}
+    </>
+  )}
+
+      </aside>
+
+      <section className="pitch-column" id="tactical-board" aria-labelledby="pitch-title">
+        <div className="pitch-heading">
+          <div>
+            <span className="eyebrow">MATCH SETUP</span>
+            <h2 id="pitch-title">Build-up <span>vs</span> High Press</h2>
+          </div>
+          <p>Drag players and ball to explore the shape</p>
+        </div>
+        <div className="team-legend" aria-label="Team colors">
+          <span><i className="legend-dot build-up" />Build-up</span>
+          <span><i className="legend-dot high-press" />High Press</span>
+          <span><i className="legend-line" />Selected lane</span>
+          <span><i className="legend-line blocked" />Potentially blocked</span>
+        </div>
+        <div className="pitch-container">
         <svg
           ref={svgRef}
           viewBox="0 0 1050 680"
@@ -499,7 +747,7 @@ const pressureLevel =
             y="0"
             width="1050"
             height="680"
-            fill="#287c45"
+            fill="#17382e"
           />
 
           {/* Field boundary */}
@@ -641,7 +889,7 @@ const pressureLevel =
                 y1={ballPosition.y}
                 x2={passingTarget.x}
                 y2={passingTarget.y}
-                stroke={passingLaneBlocker ? "#EF4444" : "#EAB308"}
+                stroke={passingLaneBlocker ? "#F06464" : "#C7F36B"}
                 strokeWidth="5"
                 strokeDasharray="12 8"
                 opacity="0.95"
@@ -652,10 +900,66 @@ const pressureLevel =
                 cy={passingTarget.y}
                 r="25"
                 fill="none"
-                stroke={passingLaneBlocker ? "#EF4444" : "#EAB308"}
+                stroke={passingLaneBlocker ? "#F06464" : "#C7F36B"}
                 strokeWidth="3"
                 opacity="0.9"
               />
+            </g>
+          )}
+
+          {selectedScenarioPasses.length > 0 && (
+            <g pointerEvents="none" aria-hidden="true">
+              {selectedScenarioPasses.map((pass) => {
+                const color =
+                  pass.lane_status === "Potentially Blocked"
+                    ? "#F06464"
+                    : "#C7F36B";
+                const midpointX = (pass.startX + pass.endX) / 2;
+                const midpointY = (pass.startY + pass.endY) / 2;
+
+                return (
+                  <g
+                    key={`${pass.passer_number}-${pass.receiver_number}-${pass.order}`}
+                  >
+                    <line
+                      x1={pass.startX}
+                      y1={pass.startY}
+                      x2={pass.endX}
+                      y2={pass.endY}
+                      stroke={color}
+                      strokeWidth="4"
+                      strokeDasharray="7 7"
+                      opacity="0.95"
+                    />
+                    <circle
+                      cx={pass.endX}
+                      cy={pass.endY}
+                      r="22"
+                      fill="none"
+                      stroke={color}
+                      strokeWidth="3"
+                    />
+                    <circle
+                      cx={midpointX}
+                      cy={midpointY}
+                      r="11"
+                      fill="#101411"
+                      stroke={color}
+                      strokeWidth="1.5"
+                    />
+                    <text
+                      x={midpointX}
+                      y={midpointY + 4}
+                      textAnchor="middle"
+                      fill="#edf1ea"
+                      fontSize="11"
+                      fontWeight="700"
+                    >
+                      {pass.order}
+                    </text>
+                  </g>
+                );
+              })}
             </g>
           )}
 
@@ -675,8 +979,9 @@ const pressureLevel =
             />
           ))}
         </svg>
-      </div>
-    </>
+        </div>
+      </section>
+    </div>
   );
 }
 
