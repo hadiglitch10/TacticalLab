@@ -503,6 +503,93 @@
   line-height: 1.5;
 }
 
+.scenario-direction-control {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 10px;
+}
+
+.scenario-direction-control label {
+  color: var(--text-secondary);
+  font-size: 0.7rem;
+}
+
+.scenario-direction-control select {
+  min-height: 34px;
+  padding: 0 9px;
+  color: var(--text-primary);
+  background: #101411;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font: inherit;
+  font-size: 0.72rem;
+}
+
+.scenario-evaluation-status,
+.scenario-evaluation-warning {
+  margin: 9px 0;
+  font-size: 0.7rem;
+  line-height: 1.5;
+}
+
+.scenario-evaluation-status {
+  color: var(--text-secondary);
+}
+
+.scenario-evaluation-warning {
+  color: #e5c77d;
+}
+
+.scenario-evaluation {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.scenario-evaluation h4 {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 0.76rem;
+  font-weight: 650;
+}
+
+.scenario-evaluation-summary {
+  display: grid;
+  gap: 3px;
+}
+
+.scenario-reception-list,
+.scenario-continuation-list,
+.scenario-measurement-limitations {
+  display: grid;
+  gap: 7px;
+  margin: 0;
+  padding-left: 18px;
+  color: var(--text-muted);
+  font-size: 0.68rem;
+  line-height: 1.45;
+}
+
+.scenario-reception-list > li {
+  display: grid;
+  gap: 5px;
+  padding: 8px;
+  background: #101411;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.scenario-reception-list > li > strong {
+  color: var(--text-primary);
+}
+
+.scenario-continuation-list,
+.scenario-measurement-limitations {
+  gap: 4px;
+}
+
 .scenario-generate-button {
   width: 100%;
   min-height: 38px;

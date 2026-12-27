@@ -7,6 +7,95 @@ const PASSING_ANALYSIS_URL =
   "http://127.0.0.1:8000/analyze/passing-options";
 const SCENARIO_ANALYSIS_URL =
   "http://127.0.0.1:8000/analyze/scenarios";
+const SCENARIO_EVALUATION_URL =
+  "http://127.0.0.1:8000/analyze/scenarios/evaluate";
+const MAX_CONCURRENT_EVALUATIONS = 4;
+const EVALUATION_REQUEST_CANCELLED = Symbol("evaluation-request-cancelled");
+let activeEvaluationFetches = 0;
+const evaluationFetchQueue = [];
+
+function drainEvaluationFetchQueue() {
+  while (
+    activeEvaluationFetches < MAX_CONCURRENT_EVALUATIONS &&
+    evaluationFetchQueue.length > 0
+  ) {
+    const waiter = evaluationFetchQueue.shift();
+    waiter.signal.removeEventListener("abort", waiter.onAbort);
+    if (waiter.signal.aborted) {
+      waiter.resolve(null);
+      continue;
+    }
+
+    activeEvaluationFetches += 1;
+    let released = false;
+    waiter.resolve(() => {
+      if (released) {
+        return;
+      }
+      released = true;
+      activeEvaluationFetches -= 1;
+      drainEvaluationFetchQueue();
+    });
+  }
+}
+
+function acquireEvaluationFetchSlot(signal) {
+  if (signal.aborted) {
+    return Promise.resolve(null);
+  }
+
+  return new Promise((resolve) => {
+    const waiter = {
+      signal,
+      resolve,
+      onAbort: null,
+    };
+    waiter.onAbort = () => {
+      const queueIndex = evaluationFetchQueue.indexOf(waiter);
+      if (queueIndex !== -1) {
+        evaluationFetchQueue.splice(queueIndex, 1);
+      }
+      signal.removeEventListener("abort", waiter.onAbort);
+      resolve(null);
+      drainEvaluationFetchQueue();
+    };
+    signal.addEventListener("abort", waiter.onAbort, { once: true });
+    evaluationFetchQueue.push(waiter);
+    drainEvaluationFetchQueue();
+  });
+}
+
+async function requestScenarioEvaluation(requestBody, signal) {
+  const releaseSlot = await acquireEvaluationFetchSlot(signal);
+  if (!releaseSlot) {
+    return EVALUATION_REQUEST_CANCELLED;
+  }
+
+  try {
+    if (signal.aborted) {
+      return EVALUATION_REQUEST_CANCELLED;
+    }
+
+    const response = await fetch(SCENARIO_EVALUATION_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(requestBody),
+      signal,
+    });
+
+    if (!response.ok) {
+      throw new Error(
+        `Scenario evaluation failed (HTTP ${response.status}).`
+      );
+    }
+
+    return await response.json();
+  } finally {
+    releaseSlot();
+  }
+}
 
 function FootballPitch() {
   // Ball state
@@ -60,6 +149,10 @@ function FootballPitch() {
   const [scenarioResult, setScenarioResult] = useState(null);
   const [scenarioStatus, setScenarioStatus] = useState("idle");
   const [scenarioError, setScenarioError] = useState("");
+  const [scenarioEvaluations, setScenarioEvaluations] = useState([]);
+  const [scenarioEvaluationStatus, setScenarioEvaluationStatus] =
+    useState("idle");
+  const [attackDirection, setAttackDirection] = useState("left-to-right");
   const [selectedScenarioIndex, setSelectedScenarioIndex] = useState(null);
 
   // Dragging state
@@ -67,6 +160,9 @@ function FootballPitch() {
   const analysisRequestId = useRef(0);
   const scenarioRequestId = useRef(0);
   const scenarioRequestController = useRef(null);
+  const scenarioEvaluationController = useRef(null);
+  const scenarioEvaluationJob = useRef(null);
+  const boardDragging = useRef(false);
   const selectedPassingTargetRef = useRef("auto");
   const [draggingPlayer, setDraggingPlayer] = useState(null);
 
@@ -85,16 +181,168 @@ function FootballPitch() {
   function invalidateScenarioAnalysis() {
     scenarioRequestId.current += 1;
     scenarioRequestController.current?.abort();
+    scenarioEvaluationController.current?.abort();
     scenarioRequestController.current = null;
+    scenarioEvaluationController.current = null;
+    scenarioEvaluationJob.current = null;
     setScenarioResult(null);
     setScenarioStatus("idle");
     setScenarioError("");
+    setScenarioEvaluations([]);
+    setScenarioEvaluationStatus("idle");
     setSelectedScenarioIndex(null);
   }
 
+  async function evaluateScenarios(job) {
+    if (boardDragging.current) {
+      setScenarioEvaluationStatus("paused");
+      return;
+    }
+
+    if (job.requestId !== scenarioRequestId.current) {
+      return;
+    }
+
+    scenarioEvaluationController.current?.abort();
+    const controller = new AbortController();
+    scenarioEvaluationController.current = controller;
+    setScenarioEvaluationStatus("loading");
+
+    let nextScenarioIndex = 0;
+    async function evaluateNextScenario() {
+      while (
+        !controller.signal.aborted &&
+        job.requestId === scenarioRequestId.current
+      ) {
+        const scenarioIndex = nextScenarioIndex;
+        nextScenarioIndex += 1;
+        if (scenarioIndex >= job.scenarios.length) {
+          return;
+        }
+        if (job.evaluations[scenarioIndex].status !== "pending") {
+          continue;
+        }
+
+        try {
+          const evaluation = await requestScenarioEvaluation(
+            {
+              ...job.requestSnapshot,
+              scenario: job.scenarios[scenarioIndex],
+              attack_direction: job.attackDirection,
+            },
+            controller.signal
+          );
+          if (evaluation === EVALUATION_REQUEST_CANCELLED) {
+            return;
+          }
+
+          if (
+            controller.signal.aborted ||
+            job.requestId !== scenarioRequestId.current
+          ) {
+            return;
+          }
+
+          job.evaluations[scenarioIndex] = {
+            status: "success",
+            evaluation,
+            error: "",
+          };
+        } catch (error) {
+          if (
+            controller.signal.aborted ||
+            job.requestId !== scenarioRequestId.current
+          ) {
+            return;
+          }
+
+          job.evaluations[scenarioIndex] = {
+            status: "error",
+            evaluation: null,
+            error:
+              error instanceof Error
+                ? error.message
+                : "Unable to evaluate this scenario.",
+          };
+        }
+
+        setScenarioEvaluations([...job.evaluations]);
+      }
+    }
+
+    try {
+      const workerCount = Math.min(
+        MAX_CONCURRENT_EVALUATIONS,
+        job.scenarios.length
+      );
+      await Promise.all(
+        Array.from({ length: workerCount }, () => evaluateNextScenario())
+      );
+
+      if (
+        controller.signal.aborted ||
+        job.requestId !== scenarioRequestId.current
+      ) {
+        return;
+      }
+
+      const failedCount = job.evaluations.filter(
+        (item) => item.status === "error"
+      ).length;
+      setScenarioEvaluationStatus(
+        failedCount === 0
+          ? "ready"
+          : failedCount === job.scenarios.length
+            ? "error"
+            : "partial"
+      );
+    } finally {
+      if (scenarioEvaluationController.current === controller) {
+        scenarioEvaluationController.current = null;
+      }
+    }
+  }
+
+  function handleAttackDirectionChange(event) {
+    const nextAttackDirection = event.target.value;
+    setAttackDirection(nextAttackDirection);
+
+    const previousJob = scenarioEvaluationJob.current;
+    if (!previousJob) {
+      return;
+    }
+
+    scenarioEvaluationController.current?.abort();
+    scenarioEvaluationController.current = null;
+    const job = {
+      ...previousJob,
+      attackDirection: nextAttackDirection,
+      evaluations: previousJob.scenarios.map(() => ({
+        status: "pending",
+        evaluation: null,
+        error: "",
+      })),
+    };
+    scenarioEvaluationJob.current = job;
+    setScenarioEvaluations(job.evaluations);
+    if (boardDragging.current) {
+      setScenarioEvaluationStatus("paused");
+      return;
+    }
+
+    void evaluateScenarios(job);
+  }
+
   async function generateScenarios() {
+    if (boardDragging.current) {
+      return;
+    }
+
     const requestId = ++scenarioRequestId.current;
     scenarioRequestController.current?.abort();
+    scenarioEvaluationController.current?.abort();
+    scenarioEvaluationController.current = null;
+    scenarioEvaluationJob.current = null;
     const controller = new AbortController();
     scenarioRequestController.current = controller;
     const requestSnapshot = {
@@ -106,6 +354,10 @@ function FootballPitch() {
     setSelectedScenarioIndex(null);
     setScenarioError("");
     setScenarioStatus("loading");
+    setScenarioEvaluations([]);
+    setScenarioEvaluationStatus("idle");
+    const attackDirectionSnapshot = attackDirection;
+    let result;
 
     try {
       const response = await fetch(SCENARIO_ANALYSIS_URL, {
@@ -123,16 +375,13 @@ function FootballPitch() {
         );
       }
 
-      const result = await response.json();
+      result = await response.json();
       if (
         controller.signal.aborted ||
         requestId !== scenarioRequestId.current
       ) {
         return;
       }
-
-      setScenarioResult(result);
-      setScenarioStatus("ready");
     } catch (error) {
       if (
         controller.signal.aborted ||
@@ -143,14 +392,47 @@ function FootballPitch() {
 
       setScenarioResult(null);
       setScenarioStatus("error");
+      setScenarioEvaluations([]);
+      setScenarioEvaluationStatus("idle");
       setScenarioError(
         error instanceof Error
           ? error.message
           : "Unable to load scenarios."
       );
+      return;
     } finally {
       if (requestId === scenarioRequestId.current) {
         scenarioRequestController.current = null;
+      }
+    }
+
+    if (
+      controller.signal.aborted ||
+      requestId !== scenarioRequestId.current
+    ) {
+      return;
+    }
+
+    setScenarioResult(result);
+    setScenarioStatus("ready");
+    const job = {
+      scenarios: result.scenarios,
+      requestSnapshot,
+      attackDirection: attackDirectionSnapshot,
+      requestId,
+      evaluations: result.scenarios.map(() => ({
+        status: "pending",
+        evaluation: null,
+        error: "",
+      })),
+    };
+    scenarioEvaluationJob.current = job;
+    setScenarioEvaluations(job.evaluations);
+    if (result.scenarios.length > 0) {
+      if (boardDragging.current) {
+        setScenarioEvaluationStatus("paused");
+      } else {
+        await evaluateScenarios(job);
       }
     }
   }
@@ -159,6 +441,7 @@ function FootballPitch() {
     () => () => {
       scenarioRequestId.current += 1;
       scenarioRequestController.current?.abort();
+      scenarioEvaluationController.current?.abort();
     },
     []
   );
@@ -167,6 +450,12 @@ function FootballPitch() {
   function handlePlayerPointerDown(event, number, team) {
     if (isDraggingBall) return;
 
+    boardDragging.current = true;
+    if (scenarioEvaluationController.current) {
+      scenarioEvaluationController.current.abort();
+      scenarioEvaluationController.current = null;
+      setScenarioEvaluationStatus("paused");
+    }
     event.stopPropagation();
 
     const svg = event.currentTarget.ownerSVGElement;
@@ -177,6 +466,12 @@ function FootballPitch() {
 
   // Start dragging the ball
   function handleBallPointerDown(event) {
+    boardDragging.current = true;
+    if (scenarioEvaluationController.current) {
+      scenarioEvaluationController.current.abort();
+      scenarioEvaluationController.current = null;
+      setScenarioEvaluationStatus("paused");
+    }
     event.stopPropagation();
 
     const svg = event.currentTarget.ownerSVGElement;
@@ -229,8 +524,12 @@ function FootballPitch() {
 
   // Stop dragging
   function handlePointerUp() {
+    boardDragging.current = false;
     setDraggingPlayer(null);
     setIsDraggingBall(false);
+    if (scenarioEvaluationJob.current) {
+      void evaluateScenarios(scenarioEvaluationJob.current);
+    }
   }
 
   useEffect(() => {
@@ -381,6 +680,16 @@ const selectedScenario =
   selectedScenarioIndex === null
     ? null
     : scenarios[selectedScenarioIndex] ?? null;
+const selectedScenarioEvaluation =
+  selectedScenarioIndex === null
+    ? null
+    : scenarioEvaluations[selectedScenarioIndex] ?? null;
+const completedEvaluationCount = scenarioEvaluations.filter(
+  (item) => item.status !== "pending"
+).length;
+const failedEvaluationCount = scenarioEvaluations.filter(
+  (item) => item.status === "error"
+).length;
 const selectedScenarioPasses =
   selectedScenario?.passes
     .map((pass, index) => {
@@ -621,11 +930,27 @@ const pressureLevel =
     Hypothetical passing sequences based on static player positions; not match
     predictions.
   </p>
+  <div className="scenario-direction-control">
+    <label htmlFor="scenario-attack-direction">Attack direction</label>
+    <select
+      id="scenario-attack-direction"
+      value={attackDirection}
+      disabled={scenarioStatus === "loading" || Boolean(draggingPlayer) || isDraggingBall}
+      onChange={handleAttackDirectionChange}
+    >
+      <option value="left-to-right">Left to right</option>
+      <option value="right-to-left">Right to left</option>
+    </select>
+  </div>
   <button
     type="button"
     className="scenario-generate-button"
     onClick={generateScenarios}
-    disabled={scenarioStatus === "loading"}
+    disabled={
+      scenarioStatus === "loading" ||
+      Boolean(draggingPlayer) ||
+      isDraggingBall
+    }
   >
     {scenarioStatus === "loading" ? "Generating..." : "Generate scenarios"}
   </button>
@@ -647,6 +972,28 @@ const pressureLevel =
   )}
   {scenarioStatus === "ready" && scenarios.length > 0 && (
     <>
+      {scenarioEvaluationStatus === "loading" && (
+        <p className="scenario-evaluation-status" role="status">
+          Evaluated {completedEvaluationCount} of {scenarios.length} scenarios...
+        </p>
+      )}
+      {scenarioEvaluationStatus === "paused" && (
+        <p className="scenario-evaluation-status" role="status">
+          Scenario evaluation will resume when board dragging stops.
+        </p>
+      )}
+      {scenarioEvaluationStatus === "partial" && (
+        <p className="scenario-evaluation-warning" role="status">
+          Evaluation completed for {scenarios.length - failedEvaluationCount} of{" "}
+          {scenarios.length} scenarios; {failedEvaluationCount} failed.
+        </p>
+      )}
+      {scenarioEvaluationStatus === "error" && (
+        <p className="scenario-error" role="alert">
+          Evaluation failed for all {scenarios.length} scenarios. Select a
+          scenario to see its error.
+        </p>
+      )}
       {scenarioResult.truncated && (
         <p className="scenario-truncated" role="status">
           Showing the first 200 scenarios. Additional valid scenarios were
@@ -678,39 +1025,164 @@ const pressureLevel =
         ))}
       </ul>
       {selectedScenario && (
-        <ol className="scenario-pass-list" aria-label="Selected scenario passes">
-          {selectedScenario.passes.map((pass, index) => (
-            <li key={`${pass.passer_number}-${pass.receiver_number}-${index}`}>
-              <div className="scenario-pass-heading">
-                <strong>Pass {index + 1}</strong>
-                <span
-                  className={`passing-option-status ${
-                    pass.lane_status === "Potentially Blocked"
-                      ? "blocked"
-                      : "open"
-                  }`}
-                >
-                  {pass.lane_status}
-                </span>
-              </div>
-              <div className="scenario-pass-details">
-                <span>Passer: #{pass.passer_number}</span>
-                <span>Receiver: #{pass.receiver_number}</span>
-                <span>Distance: {pass.receiver_distance.toFixed(1)} units</span>
-                {pass.blocker_number !== null &&
-                  pass.blocker_number !== undefined && (
-                    <span>
-                      Potential blocker: #{pass.blocker_number}
-                      {pass.blocker_distance !== null &&
-                      pass.blocker_distance !== undefined
-                        ? ` · ${pass.blocker_distance.toFixed(1)} units`
-                        : ""}
-                    </span>
+        <>
+          <ol className="scenario-pass-list" aria-label="Selected scenario passes">
+            {selectedScenario.passes.map((pass, index) => (
+              <li key={`${pass.passer_number}-${pass.receiver_number}-${index}`}>
+                <div className="scenario-pass-heading">
+                  <strong>Pass {index + 1}</strong>
+                  <span
+                    className={`passing-option-status ${
+                      pass.lane_status === "Potentially Blocked"
+                        ? "blocked"
+                        : "open"
+                    }`}
+                  >
+                    {pass.lane_status}
+                  </span>
+                </div>
+                <div className="scenario-pass-details">
+                  <span>Passer: #{pass.passer_number}</span>
+                  <span>Receiver: #{pass.receiver_number}</span>
+                  <span>Distance: {pass.receiver_distance.toFixed(1)} units</span>
+                  {pass.blocker_number !== null &&
+                    pass.blocker_number !== undefined && (
+                      <span>
+                        Potential blocker: #{pass.blocker_number}
+                        {pass.blocker_distance !== null &&
+                        pass.blocker_distance !== undefined
+                          ? ` · ${pass.blocker_distance.toFixed(1)} units`
+                          : ""}
+                      </span>
+                    )}
+                </div>
+              </li>
+            ))}
+          </ol>
+          <section
+            className="scenario-evaluation"
+            aria-labelledby="scenario-evaluation-title"
+          >
+            <h4 id="scenario-evaluation-title">Scenario evaluation</h4>
+            {scenarioEvaluationStatus === "loading" &&
+              selectedScenarioEvaluation?.status === "pending" && (
+                <p className="scenario-evaluation-status" role="status">
+                  Evaluating this scenario...
+                </p>
+              )}
+            {scenarioEvaluationStatus === "paused" && (
+              <p className="scenario-evaluation-status" role="status">
+                Evaluation paused while the board is being dragged.
+              </p>
+            )}
+            {selectedScenarioEvaluation?.status === "error" && (
+              <p className="scenario-error" role="alert">
+                This scenario could not be evaluated:{" "}
+                {selectedScenarioEvaluation.error}
+              </p>
+            )}
+            {selectedScenarioEvaluation?.status === "success" && (
+              <>
+                <div className="scenario-evaluation-summary">
+                  <div className="metric-row">
+                    <span>Net progression</span>
+                    <strong>
+                      {selectedScenarioEvaluation.evaluation.progression.net_progression.toFixed(1)}{" "}
+                      units
+                    </strong>
+                  </div>
+                  <div className="metric-row">
+                    <span>Forward movement</span>
+                    <strong>
+                      {selectedScenarioEvaluation.evaluation.progression.total_forward_movement.toFixed(1)}{" "}
+                      units
+                    </strong>
+                  </div>
+                  <div className="metric-row">
+                    <span>Backward movement</span>
+                    <strong>
+                      {selectedScenarioEvaluation.evaluation.progression.total_backward_movement.toFixed(1)}{" "}
+                      units
+                    </strong>
+                  </div>
+                </div>
+                <ol className="scenario-reception-list" aria-label="Reception evaluations">
+                  {selectedScenarioEvaluation.evaluation.receptions.map(
+                    (reception) => (
+                      <li key={`${reception.pass_index}-${reception.receiver_number}`}>
+                        <strong>
+                          Reception {reception.pass_index} · Player #
+                          {reception.receiver_number}
+                        </strong>
+                        <span>
+                          Receiver position: (
+                          {reception.receiver_position.x.toFixed(1)},{" "}
+                          {reception.receiver_position.y.toFixed(1)})
+                        </span>
+                        <span>
+                          Progression: {reception.progression.toFixed(1)} units
+                          {" · "}Forward: {reception.forward_movement.toFixed(1)}
+                          {" · "}Backward: {reception.backward_movement.toFixed(1)}
+                        </span>
+                        <span>
+                          Nearest defender:{" "}
+                          {reception.nearest_defender_distance === null
+                            ? "N/A"
+                            : `${reception.nearest_defender_distance.toFixed(1)} units`}
+                          {" · "}Average:{" "}
+                          {reception.average_defender_distance === null
+                            ? "N/A"
+                            : `${reception.average_defender_distance.toFixed(1)} units`}
+                          {" · "}Defenders measured: {reception.defender_count}
+                        </span>
+                        <span>
+                          Available teammates:{" "}
+                          {reception.available_teammates.length > 0
+                            ? reception.available_teammates
+                                .map((number) => `#${number}`)
+                                .join(", ")
+                            : "None"}
+                        </span>
+                        <span>
+                          Geometrically usable options:{" "}
+                          {reception.usable_passing_options.length > 0
+                            ? reception.usable_passing_options
+                                .map((number) => `#${number}`)
+                                .join(", ")
+                            : "None"}
+                        </span>
+                        {reception.passing_options.length > 0 && (
+                          <ul className="scenario-continuation-list">
+                            {reception.passing_options.map((option) => (
+                              <li key={option.receiver_number}>
+                                Player #{option.receiver_number}:{" "}
+                                {option.lane_status}
+                                {option.blocker_number !== null
+                                  ? ` · Potential blocker: #${option.blocker_number}${
+                                      option.blocker_distance === null
+                                        ? ""
+                                        : ` (${option.blocker_distance.toFixed(1)} units)`
+                                    }`
+                                  : ""}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </li>
+                    )
                   )}
-              </div>
-            </li>
-          ))}
-        </ol>
+                </ol>
+                <ul className="scenario-measurement-limitations">
+                  {selectedScenarioEvaluation.evaluation.measurement_limitations.map(
+                    (limitation) => (
+                      <li key={limitation}>{limitation}</li>
+                    )
+                  )}
+                </ul>
+              </>
+            )}
+          </section>
+        </>
       )}
     </>
   )}
