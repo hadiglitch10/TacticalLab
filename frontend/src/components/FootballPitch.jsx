@@ -97,6 +97,382 @@ async function requestScenarioEvaluation(requestBody, signal) {
   }
 }
 
+function summarizeScenarioEvaluation(evaluation) {
+  const receptions = evaluation.receptions;
+  const nearestDefenderDistances = receptions
+    .map((reception) => reception.nearest_defender_distance)
+    .filter((distance) => Number.isFinite(distance));
+
+  return {
+    netProgression: evaluation.progression.net_progression,
+    totalForwardMovement: evaluation.progression.total_forward_movement,
+    totalBackwardMovement: evaluation.progression.total_backward_movement,
+    receptionCount: receptions.length,
+    minimumNearestDefenderDistance:
+      nearestDefenderDistances.length > 0
+        ? Math.min(...nearestDefenderDistances)
+        : null,
+    averageNearestDefenderDistance:
+      nearestDefenderDistances.length > 0
+        ? nearestDefenderDistances.reduce(
+            (total, distance) => total + distance,
+            0
+          ) / nearestDefenderDistances.length
+        : null,
+    measuredReceptionCount: nearestDefenderDistances.length,
+    availableTeammateCount: receptions.reduce(
+      (total, reception) => total + reception.available_teammates.length,
+      0
+    ),
+    usablePassingOptionCount: receptions.reduce(
+      (total, reception) => total + reception.usable_passing_options.length,
+      0
+    ),
+    receptionsWithoutUsableOptions: receptions.filter(
+      (reception) => reception.usable_passing_options.length === 0
+    ).length,
+  };
+}
+
+function formatScenarioMeasurement(value) {
+  return Number.isFinite(value) ? `${value.toFixed(1)} units` : "Unavailable";
+}
+
+function getScenarioComparisonLabel(scenario, index) {
+  const sequence = scenario.player_sequence
+    .map((number) => `#${number}`)
+    .join(" → ");
+  return `Scenario ${index + 1} · ${sequence}`;
+}
+
+function ScenarioComparisonPanel({
+  scenarios,
+  evaluations,
+  comparisonScenarioA,
+  comparisonScenarioB,
+  onComparisonScenarioAChange,
+  onComparisonScenarioBChange,
+}) {
+  const hasTwoScenarios = scenarios.length >= 2;
+  const scenarioA =
+    comparisonScenarioA === null
+      ? null
+      : scenarios[comparisonScenarioA] ?? null;
+  const scenarioB =
+    comparisonScenarioB === null
+      ? null
+      : scenarios[comparisonScenarioB] ?? null;
+  const evaluationA =
+    comparisonScenarioA === null
+      ? null
+      : evaluations[comparisonScenarioA] ?? null;
+  const evaluationB =
+    comparisonScenarioB === null
+      ? null
+      : evaluations[comparisonScenarioB] ?? null;
+  const metricsA =
+    evaluationA?.status === "success"
+      ? summarizeScenarioEvaluation(evaluationA.evaluation)
+      : null;
+  const metricsB =
+    evaluationB?.status === "success"
+      ? summarizeScenarioEvaluation(evaluationB.evaluation)
+      : null;
+  const canCompare = Boolean(scenarioA && scenarioB);
+
+  function formatCell(evaluation, metrics, formatMetric) {
+    if (!evaluation || evaluation.status === "pending") {
+      return "Evaluating...";
+    }
+    if (evaluation.status !== "success" || !metrics) {
+      return "Unavailable";
+    }
+    return formatMetric(metrics);
+  }
+
+  function getEvaluationStatus(evaluation) {
+    if (!evaluation || evaluation.status === "pending") {
+      return "Evaluating...";
+    }
+    if (evaluation.status === "error") {
+      return `Unavailable: ${evaluation.error}`;
+    }
+    return "Complete";
+  }
+
+  return (
+    <section
+      className="scenario-comparison"
+      aria-labelledby="scenario-comparison-title"
+    >
+      <div className="panel-section-heading">
+        <h3 id="scenario-comparison-title">Scenario Comparison</h3>
+      </div>
+      <div className="scenario-comparison-selectors">
+        <div className="scenario-comparison-control">
+          <label htmlFor="scenario-comparison-a">Scenario A</label>
+          <select
+            id="scenario-comparison-a"
+            value={comparisonScenarioA ?? ""}
+            disabled={!hasTwoScenarios}
+            onChange={(event) =>
+              onComparisonScenarioAChange(
+                event.target.value === "" ? null : Number(event.target.value)
+              )
+            }
+          >
+            <option value="">Select a scenario</option>
+            {scenarios.map((scenario, index) => (
+              <option
+                key={index}
+                value={index}
+                disabled={index === comparisonScenarioB}
+              >
+                {getScenarioComparisonLabel(scenario, index)}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="scenario-comparison-control">
+          <label htmlFor="scenario-comparison-b">Scenario B</label>
+          <select
+            id="scenario-comparison-b"
+            value={comparisonScenarioB ?? ""}
+            disabled={!hasTwoScenarios}
+            onChange={(event) =>
+              onComparisonScenarioBChange(
+                event.target.value === "" ? null : Number(event.target.value)
+              )
+            }
+          >
+            <option value="">Select a scenario</option>
+            {scenarios.map((scenario, index) => (
+              <option
+                key={index}
+                value={index}
+                disabled={index === comparisonScenarioA}
+              >
+                {getScenarioComparisonLabel(scenario, index)}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      {!hasTwoScenarios ? (
+        <p className="scenario-comparison-empty" role="status">
+          Generate at least two scenarios to compare them.
+        </p>
+      ) : !canCompare ? (
+        <p className="scenario-comparison-empty" role="status">
+          Choose two different scenarios to see their comparison.
+        </p>
+      ) : (
+        <>
+          <div
+            className="scenario-comparison-scroll"
+            role="region"
+            aria-label="Side-by-side scenario comparison"
+            tabIndex="0"
+          >
+            <table className="scenario-comparison-table">
+              <thead>
+                <tr>
+                  <th scope="col">Metric</th>
+                  <th scope="col">
+                    Scenario A
+                    <span>
+                      {getScenarioComparisonLabel(
+                        scenarioA,
+                        comparisonScenarioA
+                      )}
+                    </span>
+                  </th>
+                  <th scope="col">
+                    Scenario B
+                    <span>
+                      {getScenarioComparisonLabel(
+                        scenarioB,
+                        comparisonScenarioB
+                      )}
+                    </span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr className="scenario-comparison-status">
+                  <th scope="row">Evaluation</th>
+                  <td>{getEvaluationStatus(evaluationA)}</td>
+                  <td>{getEvaluationStatus(evaluationB)}</td>
+                </tr>
+                <tr className="scenario-comparison-group">
+                  <th scope="rowgroup" colSpan="3">
+                    Progression
+                  </th>
+                </tr>
+                <tr>
+                  <th scope="row">Net progression</th>
+                  <td>
+                    {formatCell(evaluationA, metricsA, (metrics) =>
+                      formatScenarioMeasurement(metrics.netProgression)
+                    )}
+                  </td>
+                  <td>
+                    {formatCell(evaluationB, metricsB, (metrics) =>
+                      formatScenarioMeasurement(metrics.netProgression)
+                    )}
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Total forward movement</th>
+                  <td>
+                    {formatCell(evaluationA, metricsA, (metrics) =>
+                      formatScenarioMeasurement(metrics.totalForwardMovement)
+                    )}
+                  </td>
+                  <td>
+                    {formatCell(evaluationB, metricsB, (metrics) =>
+                      formatScenarioMeasurement(metrics.totalForwardMovement)
+                    )}
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Total backward movement</th>
+                  <td>
+                    {formatCell(evaluationA, metricsA, (metrics) =>
+                      formatScenarioMeasurement(metrics.totalBackwardMovement)
+                    )}
+                  </td>
+                  <td>
+                    {formatCell(evaluationB, metricsB, (metrics) =>
+                      formatScenarioMeasurement(metrics.totalBackwardMovement)
+                    )}
+                  </td>
+                </tr>
+                <tr className="scenario-comparison-group">
+                  <th scope="rowgroup" colSpan="3">
+                    Reception Safety
+                  </th>
+                </tr>
+                <tr>
+                  <th scope="row">Reception count</th>
+                  <td>
+                    {formatCell(evaluationA, metricsA, (metrics) =>
+                      metrics.receptionCount
+                    )}
+                  </td>
+                  <td>
+                    {formatCell(evaluationB, metricsB, (metrics) =>
+                      metrics.receptionCount
+                    )}
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Minimum nearest-defender distance</th>
+                  <td>
+                    {formatCell(evaluationA, metricsA, (metrics) =>
+                      formatScenarioMeasurement(
+                        metrics.minimumNearestDefenderDistance
+                      )
+                    )}
+                  </td>
+                  <td>
+                    {formatCell(evaluationB, metricsB, (metrics) =>
+                      formatScenarioMeasurement(
+                        metrics.minimumNearestDefenderDistance
+                      )
+                    )}
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Average nearest-defender distance</th>
+                  <td>
+                    {formatCell(evaluationA, metricsA, (metrics) =>
+                      formatScenarioMeasurement(
+                        metrics.averageNearestDefenderDistance
+                      )
+                    )}
+                  </td>
+                  <td>
+                    {formatCell(evaluationB, metricsB, (metrics) =>
+                      formatScenarioMeasurement(
+                        metrics.averageNearestDefenderDistance
+                      )
+                    )}
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Defender measurement coverage</th>
+                  <td>
+                    {formatCell(evaluationA, metricsA, (metrics) =>
+                      `Measured for ${metrics.measuredReceptionCount} of ${metrics.receptionCount} receptions`
+                    )}
+                  </td>
+                  <td>
+                    {formatCell(evaluationB, metricsB, (metrics) =>
+                      `Measured for ${metrics.measuredReceptionCount} of ${metrics.receptionCount} receptions`
+                    )}
+                  </td>
+                </tr>
+                <tr className="scenario-comparison-group">
+                  <th scope="rowgroup" colSpan="3">
+                    Continuation
+                  </th>
+                </tr>
+                <tr>
+                  <th scope="row">Available teammates across receptions</th>
+                  <td>
+                    {formatCell(evaluationA, metricsA, (metrics) =>
+                      metrics.availableTeammateCount
+                    )}
+                  </td>
+                  <td>
+                    {formatCell(evaluationB, metricsB, (metrics) =>
+                      metrics.availableTeammateCount
+                    )}
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Usable passing options across receptions</th>
+                  <td>
+                    {formatCell(evaluationA, metricsA, (metrics) =>
+                      metrics.usablePassingOptionCount
+                    )}
+                  </td>
+                  <td>
+                    {formatCell(evaluationB, metricsB, (metrics) =>
+                      metrics.usablePassingOptionCount
+                    )}
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Receptions with zero usable options</th>
+                  <td>
+                    {formatCell(evaluationA, metricsA, (metrics) =>
+                      metrics.receptionsWithoutUsableOptions
+                    )}
+                  </td>
+                  <td>
+                    {formatCell(evaluationB, metricsB, (metrics) =>
+                      metrics.receptionsWithoutUsableOptions
+                    )}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p className="scenario-comparison-note">
+            Defender distances are static geometric measurements, not pressure
+            predictions. Open geometric lanes do not guarantee successful
+            passes. Sequence totals are descriptive measurements, not
+            probabilities of success.
+          </p>
+        </>
+      )}
+    </section>
+  );
+}
+
 function FootballPitch() {
   // Ball state
   const [ballPosition, setBallPosition] = useState({
@@ -154,6 +530,8 @@ function FootballPitch() {
     useState("idle");
   const [attackDirection, setAttackDirection] = useState("left-to-right");
   const [selectedScenarioIndex, setSelectedScenarioIndex] = useState(null);
+  const [comparisonScenarioA, setComparisonScenarioA] = useState(null);
+  const [comparisonScenarioB, setComparisonScenarioB] = useState(null);
 
   // Dragging state
   const svgRef = useRef(null);
@@ -191,6 +569,8 @@ function FootballPitch() {
     setScenarioEvaluations([]);
     setScenarioEvaluationStatus("idle");
     setSelectedScenarioIndex(null);
+    setComparisonScenarioA(null);
+    setComparisonScenarioB(null);
   }
 
   async function evaluateScenarios(job) {
@@ -352,6 +732,8 @@ function FootballPitch() {
 
     setScenarioResult(null);
     setSelectedScenarioIndex(null);
+    setComparisonScenarioA(null);
+    setComparisonScenarioB(null);
     setScenarioError("");
     setScenarioStatus("loading");
     setScenarioEvaluations([]);
@@ -1024,6 +1406,14 @@ const pressureLevel =
           </li>
         ))}
       </ul>
+      <ScenarioComparisonPanel
+        scenarios={scenarios}
+        evaluations={scenarioEvaluations}
+        comparisonScenarioA={comparisonScenarioA}
+        comparisonScenarioB={comparisonScenarioB}
+        onComparisonScenarioAChange={setComparisonScenarioA}
+        onComparisonScenarioBChange={setComparisonScenarioB}
+      />
       {selectedScenario && (
         <>
           <ol className="scenario-pass-list" aria-label="Selected scenario passes">
