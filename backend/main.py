@@ -5,18 +5,24 @@ from fastapi.middleware.cors import CORSMiddleware
 if __package__:
     from .analysis.passing_engine import analyze_passing_options
     from .analysis.scenario_engine import generate_scenarios
+    from .analysis.evaluation_engine import evaluate_scenario
     from .analysis.schemas import (
         PassingOptionsRequest,
         PassingOptionsResponse,
+        ScenarioEvaluationRequest,
+        ScenarioEvaluationResponse,
         ScenarioRequest,
         ScenarioResponse,
     )
 else:
+    from analysis.evaluation_engine import evaluate_scenario
     from analysis.scenario_engine import generate_scenarios
     from analysis.passing_engine import analyze_passing_options
     from analysis.schemas import (
         PassingOptionsRequest,
         PassingOptionsResponse,
+        ScenarioEvaluationRequest,
+        ScenarioEvaluationResponse,
         ScenarioRequest,
         ScenarioResponse,
     )
@@ -74,3 +80,13 @@ def analyze_scenarios_endpoint(
     request: ScenarioRequest,
 ) -> ScenarioResponse:
     return generate_scenarios(request)
+
+
+@app.post(
+    "/analyze/scenarios/evaluate",
+    response_model=ScenarioEvaluationResponse,
+)
+def evaluate_scenarios_endpoint(
+    request: ScenarioEvaluationRequest,
+) -> ScenarioEvaluationResponse:
+    return evaluate_scenario(request)
