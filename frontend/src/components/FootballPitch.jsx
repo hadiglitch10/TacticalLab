@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import Player from "./Player";
 import Ball from "./Ball";
+import TacticalInsights from "./TacticalInsights";
 
 const PASSING_ANALYSIS_URL =
   "http://127.0.0.1:8000/analyze/passing-options";
@@ -9,6 +10,8 @@ const SCENARIO_ANALYSIS_URL =
   "http://127.0.0.1:8000/analyze/scenarios";
 const SCENARIO_EVALUATION_URL =
   "http://127.0.0.1:8000/analyze/scenarios/evaluate";
+const SCENARIO_INSIGHTS_URL =
+  "http://127.0.0.1:8000/analyze/scenarios/insights";
 const MAX_CONCURRENT_EVALUATIONS = 4;
 const EVALUATION_REQUEST_CANCELLED = Symbol("evaluation-request-cancelled");
 let activeEvaluationFetches = 0;
@@ -528,6 +531,11 @@ function FootballPitch() {
   const [scenarioEvaluations, setScenarioEvaluations] = useState([]);
   const [scenarioEvaluationStatus, setScenarioEvaluationStatus] =
     useState("idle");
+  const [scenarioInsights, setScenarioInsights] = useState({
+    status: "idle",
+    byScenarioIndex: {},
+    error: "",
+  });
   const [attackDirection, setAttackDirection] = useState("left-to-right");
   const [selectedScenarioIndex, setSelectedScenarioIndex] = useState(null);
   const [comparisonScenarioA, setComparisonScenarioA] = useState(null);
@@ -540,6 +548,8 @@ function FootballPitch() {
   const scenarioRequestController = useRef(null);
   const scenarioEvaluationController = useRef(null);
   const scenarioEvaluationJob = useRef(null);
+  const scenarioInsightsRequestId = useRef(0);
+  const scenarioInsightsController = useRef(null);
   const boardDragging = useRef(false);
   const selectedPassingTargetRef = useRef("auto");
   const [draggingPlayer, setDraggingPlayer] = useState(null);
@@ -556,10 +566,44 @@ function FootballPitch() {
     setAnalysisError("");
   }
 
+  function invalidateScenarioInsights() {
+    scenarioInsightsRequestId.current += 1;
+    scenarioInsightsController.current?.abort();
+    scenarioInsightsController.current = null;
+    setScenarioInsights({
+      status: "idle",
+      byScenarioIndex: {},
+      error: "",
+    });
+  }
+
+  function pauseScenarioInsightsForDrag() {
+    const controller = scenarioInsightsController.current;
+    if (!controller) {
+      return;
+    }
+
+    scenarioInsightsRequestId.current += 1;
+    controller.abort();
+    scenarioInsightsController.current = null;
+    if (scenarioEvaluationJob.current) {
+      scenarioEvaluationJob.current.insightsRequested = false;
+    }
+    setScenarioInsights((current) =>
+      current.status === "loading"
+        ? {
+            ...current,
+            status: "paused",
+          }
+        : current
+    );
+  }
+
   function invalidateScenarioAnalysis() {
     scenarioRequestId.current += 1;
     scenarioRequestController.current?.abort();
     scenarioEvaluationController.current?.abort();
+    invalidateScenarioInsights();
     scenarioRequestController.current = null;
     scenarioEvaluationController.current = null;
     scenarioEvaluationJob.current = null;
@@ -571,6 +615,130 @@ function FootballPitch() {
     setSelectedScenarioIndex(null);
     setComparisonScenarioA(null);
     setComparisonScenarioB(null);
+  }
+
+  async function requestScenarioInsights(job) {
+    if (
+      job.insightsRequested ||
+      boardDragging.current ||
+      job.requestId !== scenarioRequestId.current ||
+      scenarioEvaluationJob.current !== job
+    ) {
+      return;
+    }
+
+    job.insightsRequested = true;
+    const completedEvaluations = job.evaluations.flatMap(
+      (item, scenarioIndex) =>
+        item.status === "success"
+          ? [
+              {
+                scenarioIndex,
+                evaluation: item.evaluation,
+              },
+            ]
+          : []
+    );
+
+    if (completedEvaluations.length === 0) {
+      setScenarioInsights({
+        status: "unavailable",
+        byScenarioIndex: {},
+        error: "",
+      });
+      return;
+    }
+
+    scenarioInsightsController.current?.abort();
+    const requestId = ++scenarioInsightsRequestId.current;
+    const controller = new AbortController();
+    scenarioInsightsController.current = controller;
+    setScenarioInsights({
+      status: "loading",
+      byScenarioIndex: {},
+      error: "",
+    });
+
+    try {
+      const response = await fetch(SCENARIO_INSIGHTS_URL, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          evaluations: completedEvaluations.map(
+            ({ scenarioIndex, evaluation }) => ({
+              scenario_index: scenarioIndex,
+              evaluation,
+            })
+          ),
+        }),
+        signal: controller.signal,
+      });
+
+      if (!response.ok) {
+        throw new Error(
+          `Tactical insights request failed (HTTP ${response.status}).`
+        );
+      }
+
+      const result = await response.json();
+      if (
+        controller.signal.aborted ||
+        requestId !== scenarioInsightsRequestId.current ||
+        job.requestId !== scenarioRequestId.current ||
+        scenarioEvaluationJob.current !== job
+      ) {
+        return;
+      }
+      if (
+        !Array.isArray(result?.scenarios) ||
+        result.scenarios.some(
+          (group) =>
+            !Number.isInteger(group.scenario_index) ||
+            !Array.isArray(group.insights)
+        )
+      ) {
+        throw new Error("Tactical insights response was invalid.");
+      }
+
+      const requestedIndexes = new Set(
+        completedEvaluations.map(({ scenarioIndex }) => scenarioIndex)
+      );
+      const byScenarioIndex = {};
+      result.scenarios.forEach((group) => {
+        if (requestedIndexes.has(group.scenario_index)) {
+          byScenarioIndex[group.scenario_index] = group.insights;
+        }
+      });
+      setScenarioInsights({
+        status: "ready",
+        byScenarioIndex,
+        error: "",
+      });
+    } catch (error) {
+      if (
+        controller.signal.aborted ||
+        requestId !== scenarioInsightsRequestId.current ||
+        job.requestId !== scenarioRequestId.current ||
+        scenarioEvaluationJob.current !== job
+      ) {
+        return;
+      }
+
+      setScenarioInsights({
+        status: "error",
+        byScenarioIndex: {},
+        error:
+          error instanceof Error
+            ? error.message
+            : "Unable to load tactical insights.",
+      });
+    } finally {
+      if (scenarioInsightsController.current === controller) {
+        scenarioInsightsController.current = null;
+      }
+    }
   }
 
   async function evaluateScenarios(job) {
@@ -676,6 +844,7 @@ function FootballPitch() {
             ? "error"
             : "partial"
       );
+      void requestScenarioInsights(job);
     } finally {
       if (scenarioEvaluationController.current === controller) {
         scenarioEvaluationController.current = null;
@@ -686,6 +855,7 @@ function FootballPitch() {
   function handleAttackDirectionChange(event) {
     const nextAttackDirection = event.target.value;
     setAttackDirection(nextAttackDirection);
+    invalidateScenarioInsights();
 
     const previousJob = scenarioEvaluationJob.current;
     if (!previousJob) {
@@ -697,6 +867,7 @@ function FootballPitch() {
     const job = {
       ...previousJob,
       attackDirection: nextAttackDirection,
+      insightsRequested: false,
       evaluations: previousJob.scenarios.map(() => ({
         status: "pending",
         evaluation: null,
@@ -721,6 +892,7 @@ function FootballPitch() {
     const requestId = ++scenarioRequestId.current;
     scenarioRequestController.current?.abort();
     scenarioEvaluationController.current?.abort();
+    invalidateScenarioInsights();
     scenarioEvaluationController.current = null;
     scenarioEvaluationJob.current = null;
     const controller = new AbortController();
@@ -802,6 +974,7 @@ function FootballPitch() {
       requestSnapshot,
       attackDirection: attackDirectionSnapshot,
       requestId,
+      insightsRequested: false,
       evaluations: result.scenarios.map(() => ({
         status: "pending",
         evaluation: null,
@@ -816,6 +989,12 @@ function FootballPitch() {
       } else {
         await evaluateScenarios(job);
       }
+    } else {
+      setScenarioInsights({
+        status: "unavailable",
+        byScenarioIndex: {},
+        error: "",
+      });
     }
   }
 
@@ -824,6 +1003,8 @@ function FootballPitch() {
       scenarioRequestId.current += 1;
       scenarioRequestController.current?.abort();
       scenarioEvaluationController.current?.abort();
+      scenarioInsightsRequestId.current += 1;
+      scenarioInsightsController.current?.abort();
     },
     []
   );
@@ -833,6 +1014,7 @@ function FootballPitch() {
     if (isDraggingBall) return;
 
     boardDragging.current = true;
+    pauseScenarioInsightsForDrag();
     if (scenarioEvaluationController.current) {
       scenarioEvaluationController.current.abort();
       scenarioEvaluationController.current = null;
@@ -849,6 +1031,7 @@ function FootballPitch() {
   // Start dragging the ball
   function handleBallPointerDown(event) {
     boardDragging.current = true;
+    pauseScenarioInsightsForDrag();
     if (scenarioEvaluationController.current) {
       scenarioEvaluationController.current.abort();
       scenarioEvaluationController.current = null;
@@ -1066,6 +1249,10 @@ const selectedScenarioEvaluation =
   selectedScenarioIndex === null
     ? null
     : scenarioEvaluations[selectedScenarioIndex] ?? null;
+const selectedScenarioInsights =
+  selectedScenarioIndex === null
+    ? []
+    : scenarioInsights.byScenarioIndex[selectedScenarioIndex] ?? [];
 const completedEvaluationCount = scenarioEvaluations.filter(
   (item) => item.status !== "pending"
 ).length;
@@ -1562,16 +1749,22 @@ const pressureLevel =
                     )
                   )}
                 </ol>
-                <ul className="scenario-measurement-limitations">
-                  {selectedScenarioEvaluation.evaluation.measurement_limitations.map(
-                    (limitation) => (
-                      <li key={limitation}>{limitation}</li>
-                    )
-                  )}
-                </ul>
               </>
             )}
           </section>
+          <TacticalInsights
+            scenarioIndex={selectedScenarioIndex}
+            evaluationStatus={selectedScenarioEvaluation?.status ?? "pending"}
+            batchStatus={scenarioEvaluationStatus}
+            insightsStatus={scenarioInsights.status}
+            insights={selectedScenarioInsights}
+            error={scenarioInsights.error}
+            measurementLimitations={
+              selectedScenarioEvaluation?.status === "success"
+                ? selectedScenarioEvaluation.evaluation.measurement_limitations
+                : []
+            }
+          />
         </>
       )}
     </>
