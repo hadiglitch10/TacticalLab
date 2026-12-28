@@ -177,8 +177,91 @@ class ReceptionEvaluation(BaseModel):
     passing_options: list[PassingOptionResponse]
     usable_passing_options: list[int]
 
+    @model_validator(mode="after")
+    def continuation_options_are_consistent(self) -> "ReceptionEvaluation":
+        available_teammates = set(self.available_teammates)
+        passing_option_numbers = [
+            option.receiver_number for option in self.passing_options
+        ]
+        usable_option_numbers = self.usable_passing_options
+
+        if len(available_teammates) != len(self.available_teammates):
+            raise ValueError("Available teammate IDs must be unique.")
+        if len(set(passing_option_numbers)) != len(passing_option_numbers):
+            raise ValueError("Passing option receiver IDs must be unique.")
+        if len(set(usable_option_numbers)) != len(usable_option_numbers):
+            raise ValueError("Usable passing option IDs must be unique.")
+        if not set(passing_option_numbers).issubset(available_teammates):
+            raise ValueError(
+                "Passing options must refer only to available teammates."
+            )
+        if not set(usable_option_numbers).issubset(
+            available_teammates.intersection(passing_option_numbers)
+        ):
+            raise ValueError(
+                "Usable passing option IDs must exist in passing options "
+                "and available teammates."
+            )
+
+        return self
+
 
 class ScenarioEvaluationResponse(BaseModel):
     progression: ProgressionEvaluation
     receptions: list[ReceptionEvaluation]
     measurement_limitations: list[str]
+
+    @model_validator(mode="after")
+    def evaluation_matches_receptions(self) -> "ScenarioEvaluationResponse":
+        expected_pass_indexes = list(range(1, len(self.receptions) + 1))
+        actual_pass_indexes = [
+            reception.pass_index for reception in self.receptions
+        ]
+        if actual_pass_indexes != expected_pass_indexes:
+            raise ValueError(
+                "Reception pass indexes must be sequential, unique, and "
+                "start at 1."
+            )
+
+        net_progression = 0.0
+        total_forward_movement = 0.0
+        total_backward_movement = 0.0
+        for reception in self.receptions:
+            expected_forward = max(reception.progression, 0.0)
+            expected_backward = max(-reception.progression, 0.0)
+            if (
+                reception.forward_movement != expected_forward
+                or reception.backward_movement != expected_backward
+            ):
+                raise ValueError(
+                    "Reception forward and backward movement must match "
+                    "its progression."
+                )
+
+            net_progression = float(
+                net_progression + reception.progression
+            )
+            total_forward_movement = float(
+                total_forward_movement + reception.forward_movement
+            )
+            total_backward_movement = float(
+                total_backward_movement + reception.backward_movement
+            )
+
+        expected_progression = (
+            net_progression,
+            total_forward_movement,
+            total_backward_movement,
+        )
+        actual_progression = (
+            self.progression.net_progression,
+            self.progression.total_forward_movement,
+            self.progression.total_backward_movement,
+        )
+        if actual_progression != expected_progression:
+            raise ValueError(
+                "Scenario progression totals must match the ordered "
+                "reception progression values."
+            )
+
+        return self

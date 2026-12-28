@@ -31,6 +31,7 @@ When taking a task:
 From the repository root, run the checks relevant to your change:
 
 ```text
+python -m pip install -r backend/requirements-test.txt
 python -m unittest discover -s backend/tests -v
 npm --prefix frontend run build
 npm --prefix frontend run lint
