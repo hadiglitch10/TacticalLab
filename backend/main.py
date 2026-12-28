@@ -6,6 +6,11 @@ if __package__:
     from .analysis.passing_engine import analyze_passing_options
     from .analysis.scenario_engine import generate_scenarios
     from .analysis.evaluation_engine import evaluate_scenario
+    from .analysis.insights_engine import generate_batch_scenario_insights
+    from .analysis.insight_schemas import (
+        ScenarioInsightsRequest,
+        ScenarioInsightsResponse,
+    )
     from .analysis.schemas import (
         PassingOptionsRequest,
         PassingOptionsResponse,
@@ -16,6 +21,11 @@ if __package__:
     )
 else:
     from analysis.evaluation_engine import evaluate_scenario
+    from analysis.insights_engine import generate_batch_scenario_insights
+    from analysis.insight_schemas import (
+        ScenarioInsightsRequest,
+        ScenarioInsightsResponse,
+    )
     from analysis.scenario_engine import generate_scenarios
     from analysis.passing_engine import analyze_passing_options
     from analysis.schemas import (
@@ -90,3 +100,13 @@ def evaluate_scenarios_endpoint(
     request: ScenarioEvaluationRequest,
 ) -> ScenarioEvaluationResponse:
     return evaluate_scenario(request)
+
+
+@app.post(
+    "/analyze/scenarios/insights",
+    response_model=ScenarioInsightsResponse,
+)
+def analyze_scenario_insights_endpoint(
+    request: ScenarioInsightsRequest,
+) -> ScenarioInsightsResponse:
+    return generate_batch_scenario_insights(request)
