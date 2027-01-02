@@ -2189,25 +2189,28 @@ const pressureLevel =
               key={`${player.team}-${player.number}`}
               {...player}
               receptionHighlight={
+                selectedReception && player.team === "build-up"
+                  ? player.number === selectedReception.receiver_number
+                    ? "receiver"
+                    : selectedReception.usable_passing_options.includes(
+                          player.number
+                        )
+                      ? "usable"
+                      : selectedReception.available_teammates.includes(
+                            player.number
+                          )
+                        ? "available"
+                        : null
+                  : null
+              }
+              sequenceRole={
                 activeScenarioPass && player.team === "build-up"
                   ? player.number === activeScenarioPass.passer_number
                     ? "passer"
                     : player.number === activeScenarioPass.receiver_number
                       ? "receiver"
                       : null
-                  : selectedReception && player.team === "build-up"
-                    ? player.number === selectedReception.receiver_number
-                      ? "receiver"
-                      : selectedReception.usable_passing_options.includes(
-                            player.number
-                          )
-                        ? "usable"
-                        : selectedReception.available_teammates.includes(
-                              player.number
-                            )
-                          ? "available"
-                          : null
-                    : null
+                  : null
               }
               receptionDistance={
                 selectedReception &&
