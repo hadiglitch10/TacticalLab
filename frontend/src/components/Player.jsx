@@ -1,5 +1,14 @@
 
-function Player({ number, team, x, y, onPointerDown, receptionHighlight, receptionDistance }) {
+function Player({
+  number,
+  team,
+  x,
+  y,
+  onPointerDown,
+  receptionHighlight,
+  receptionDistance,
+  sequenceRole,
+}) {
   const teamColor =
     team === "build-up" ? "#C7F36B" : "#4C9BFF";
   const textColor = team === "build-up" ? "#14200A" : "#07172B";
@@ -8,7 +17,12 @@ function Player({ number, team, x, y, onPointerDown, receptionHighlight, recepti
     usable: { stroke: "#D895FF" },
     receiver: { stroke: "#75E3F4" },
   };
+  const sequenceStyles = {
+    passer: { stroke: "#F4C95D", strokeDasharray: "4 3" },
+    receiver: { stroke: "#75E3F4" },
+  };
   const highlightStyle = highlightStyles[receptionHighlight];
+  const sequenceStyle = sequenceStyles[sequenceRole];
 
   return (
     <g
@@ -16,6 +30,18 @@ function Player({ number, team, x, y, onPointerDown, receptionHighlight, recepti
       onPointerDown={(event) => onPointerDown(event, number, team)}
       style={{ cursor: "grab", touchAction: "none" }}
     >
+      {sequenceStyle && (
+        <circle
+          cx={x}
+          cy={y}
+          r={sequenceRole === "receiver" ? 30 : 31}
+          fill="none"
+          stroke={sequenceStyle.stroke}
+          strokeWidth="2.5"
+          strokeDasharray={sequenceStyle.strokeDasharray}
+          pointerEvents="none"
+        />
+      )}
       {highlightStyle && (
         <circle
           cx={x}

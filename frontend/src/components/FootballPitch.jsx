@@ -1258,13 +1258,16 @@ const selectedScenarioReceptions =
   selectedScenarioEvaluation?.status === "success"
     ? selectedScenarioEvaluation.evaluation.receptions
     : [];
-const hasSelectedReception =
-  selectedScenarioReceptions.some(
-    (reception) => reception.pass_index === selectedReceptionPassIndex
-  );
-const effectiveSelectedReceptionPassIndex = hasSelectedReception
-  ? selectedReceptionPassIndex
-  : selectedScenarioReceptions[0]?.pass_index ?? null;
+const selectedScenarioPassCount = selectedScenario?.passes.length ?? 0;
+const effectiveSelectedReceptionPassIndex =
+  selectedScenarioPassCount > 0 &&
+  Number.isInteger(selectedReceptionPassIndex) &&
+  selectedReceptionPassIndex >= 1 &&
+  selectedReceptionPassIndex <= selectedScenarioPassCount
+    ? selectedReceptionPassIndex
+    : selectedScenarioPassCount > 0
+      ? 1
+      : null;
 const selectedReception =
   selectedScenarioReceptions.find(
     (reception) =>
@@ -1312,6 +1315,24 @@ const selectedScenarioPasses =
       };
     })
     .filter((pass) => pass !== null) ?? [];
+const activeScenarioPass =
+  selectedScenarioPasses.find(
+    (pass) => pass.order === effectiveSelectedReceptionPassIndex
+  ) ?? null;
+
+function navigateScenarioPass(direction) {
+  if (selectedScenarioPassCount === 0) {
+    return;
+  }
+
+  const currentPassIndex = effectiveSelectedReceptionPassIndex ?? 1;
+  const nextPassIndex = Math.min(
+    selectedScenarioPassCount,
+    Math.max(1, currentPassIndex + direction)
+  );
+
+  setSelectedReceptionPassIndex(nextPassIndex);
+}
 
 function selectScenario(index) {
   setSelectedScenarioIndex(index);
@@ -1627,6 +1648,53 @@ const pressureLevel =
         onComparisonScenarioAChange={setComparisonScenarioA}
         onComparisonScenarioBChange={setComparisonScenarioB}
       />
+      {selectedScenario && activeScenarioPass && (
+        <section
+          className="scenario-playback"
+          aria-label="Static scenario playback controls"
+        >
+          <div className="scenario-playback-header">
+            <div>
+              <span className="scenario-playback-label">Sequence playback</span>
+              <strong>
+                Pass {effectiveSelectedReceptionPassIndex} of{" "}
+                {selectedScenarioPassCount}
+              </strong>
+            </div>
+            <span className="scenario-playback-route">
+              #{activeScenarioPass.passer_number} → #
+              {activeScenarioPass.receiver_number}
+            </span>
+          </div>
+          <div className="scenario-playback-controls">
+            <button
+              type="button"
+              className="scenario-playback-button"
+              onClick={() => navigateScenarioPass(-1)}
+              disabled={effectiveSelectedReceptionPassIndex <= 1}
+            >
+              Previous
+            </button>
+            <span aria-live="polite">
+              Step {effectiveSelectedReceptionPassIndex} / {selectedScenarioPassCount}
+            </span>
+            <button
+              type="button"
+              className="scenario-playback-button"
+              onClick={() => navigateScenarioPass(1)}
+              disabled={
+                effectiveSelectedReceptionPassIndex >= selectedScenarioPassCount
+              }
+            >
+              Next
+            </button>
+          </div>
+          <p className="scenario-playback-note">
+            Purple marker: hypothetical sequence ball at the active receiver.
+            White ball: original draggable board ball. Player positions stay fixed.
+          </p>
+        </section>
+      )}
       {selectedScenario && (
         <>
           <ol className="scenario-pass-list" aria-label="Selected scenario passes">
@@ -2052,34 +2120,37 @@ const pressureLevel =
           {selectedScenarioPasses.length > 0 && (
             <g pointerEvents="none" aria-hidden="true">
               {selectedScenarioPasses.map((pass) => {
+                const isActivePass =
+                  pass.order === effectiveSelectedReceptionPassIndex;
                 const color =
                   pass.lane_status === "Potentially Blocked"
                     ? "#F06464"
                     : "#C7F36B";
+                const displayColor = isActivePass ? "#75E3F4" : color;
                 const midpointX = (pass.startX + pass.endX) / 2;
                 const midpointY = (pass.startY + pass.endY) / 2;
 
                 return (
                   <g
                     key={`${pass.passer_number}-${pass.receiver_number}-${pass.order}`}
+                    opacity={isActivePass ? 1 : 0.42}
                   >
                     <line
                       x1={pass.startX}
                       y1={pass.startY}
                       x2={pass.endX}
                       y2={pass.endY}
-                      stroke={color}
-                      strokeWidth="4"
+                      stroke={displayColor}
+                      strokeWidth={isActivePass ? 6 : 3}
                       strokeDasharray="7 7"
-                      opacity="0.95"
                     />
                     <circle
                       cx={pass.endX}
                       cy={pass.endY}
-                      r="22"
+                      r={isActivePass ? 26 : 22}
                       fill="none"
-                      stroke={color}
-                      strokeWidth="3"
+                      stroke={displayColor}
+                      strokeWidth={isActivePass ? 4 : 2}
                     />
                     <circle
                       cx={midpointX}
@@ -2132,6 +2203,15 @@ const pressureLevel =
                         : null
                   : null
               }
+              sequenceRole={
+                activeScenarioPass && player.team === "build-up"
+                  ? player.number === activeScenarioPass.passer_number
+                    ? "passer"
+                    : player.number === activeScenarioPass.receiver_number
+                      ? "receiver"
+                      : null
+                  : null
+              }
               receptionDistance={
                 selectedReception &&
                 player.team === "build-up" &&
@@ -2142,6 +2222,49 @@ const pressureLevel =
               onPointerDown={handlePlayerPointerDown}
             />
           ))}
+          {activeScenarioPass && (
+            <g
+              className="sequence-ball-marker"
+              transform={`translate(${activeScenarioPass.endX} ${activeScenarioPass.endY})`}
+              pointerEvents="none"
+              aria-hidden="true"
+            >
+              <circle
+                r="32"
+                fill="none"
+                stroke="#D895FF"
+                strokeWidth="2"
+                strokeDasharray="4 4"
+              />
+              <line
+                x1="0"
+                y1="0"
+                x2="18"
+                y2="-18"
+                stroke="#D895FF"
+                strokeWidth="1.5"
+                strokeDasharray="3 3"
+              />
+              <circle
+                cx="23"
+                cy="-23"
+                r="7"
+                fill="#101411"
+                stroke="#D895FF"
+                strokeWidth="2.5"
+              />
+              <circle cx="23" cy="-23" r="2.5" fill="#D895FF" />
+              <text
+                x="33"
+                y="-27"
+                fill="#D895FF"
+                fontSize="9"
+                fontWeight="700"
+              >
+                SEQ
+              </text>
+            </g>
+          )}
         </svg>
         </div>
       </section>
