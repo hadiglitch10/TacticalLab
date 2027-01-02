@@ -2105,39 +2105,6 @@ const pressureLevel =
             </g>
           )}
 
-          {selectedReception && (
-            <g pointerEvents="none" aria-hidden="true">
-              {Number.isFinite(
-                selectedReception.nearest_defender_distance
-              ) &&
-                selectedReception.nearest_defender_distance > 0 && (
-                  <circle
-                    cx={selectedReception.receiver_position.x}
-                    cy={selectedReception.receiver_position.y}
-                    r={selectedReception.nearest_defender_distance}
-                    fill="none"
-                    stroke="#F4E58A"
-                    strokeWidth="2"
-                    opacity="0.85"
-                  />
-                )}
-              {selectedReception.nearest_defender_distance === 0 && (
-                <circle
-                  cx={selectedReception.receiver_position.x}
-                  cy={selectedReception.receiver_position.y}
-                  r="4"
-                  fill="#F4E58A"
-                />
-              )}
-              <path
-                d={`M ${selectedReception.receiver_position.x - 8} ${selectedReception.receiver_position.y} H ${selectedReception.receiver_position.x + 8} M ${selectedReception.receiver_position.x} ${selectedReception.receiver_position.y - 8} V ${selectedReception.receiver_position.y + 8}`}
-                fill="none"
-                stroke="#75E3F4"
-                strokeWidth="2.5"
-              />
-            </g>
-          )}
-
           {/* Ball */}
           <Ball
             x={ballPosition.x}
@@ -2163,6 +2130,13 @@ const pressureLevel =
                           )
                         ? "available"
                         : null
+                  : null
+              }
+              receptionDistance={
+                selectedReception &&
+                player.team === "build-up" &&
+                player.number === selectedReception.receiver_number
+                  ? selectedReception.nearest_defender_distance
                   : null
               }
               onPointerDown={handlePlayerPointerDown}
