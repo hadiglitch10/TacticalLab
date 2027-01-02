@@ -1,5 +1,5 @@
 
-function Player({ number, team, x, y, onPointerDown, receptionHighlight }) {
+function Player({ number, team, x, y, onPointerDown, receptionHighlight, receptionDistance }) {
   const teamColor =
     team === "build-up" ? "#C7F36B" : "#4C9BFF";
   const textColor = team === "build-up" ? "#14200A" : "#07172B";
@@ -36,6 +36,30 @@ function Player({ number, team, x, y, onPointerDown, receptionHighlight }) {
         stroke={team === "build-up" ? "#E3FFAA" : "#A7D1FF"}
         strokeWidth="1.5"
       />
+
+      {Number.isFinite(receptionDistance) && receptionDistance > 0 && (
+        <circle
+          cx={x}
+          cy={y}
+          r={receptionDistance}
+          fill="none"
+          stroke="#F4E58A"
+          strokeWidth="2"
+          opacity="0.9"
+          pointerEvents="none"
+        />
+      )}
+      {receptionDistance === 0 && (
+        <circle
+          cx={x}
+          cy={y}
+          r="4"
+          fill="#F4E58A"
+          stroke="#14200A"
+          strokeWidth="1"
+          pointerEvents="none"
+        />
+      )}
 
       <text
         x={x}
