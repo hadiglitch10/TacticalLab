@@ -538,6 +538,8 @@ function FootballPitch() {
   });
   const [attackDirection, setAttackDirection] = useState("left-to-right");
   const [selectedScenarioIndex, setSelectedScenarioIndex] = useState(null);
+  const [selectedReceptionPassIndex, setSelectedReceptionPassIndex] =
+    useState(null);
   const [comparisonScenarioA, setComparisonScenarioA] = useState(null);
   const [comparisonScenarioB, setComparisonScenarioB] = useState(null);
 
@@ -613,6 +615,7 @@ function FootballPitch() {
     setScenarioEvaluations([]);
     setScenarioEvaluationStatus("idle");
     setSelectedScenarioIndex(null);
+    setSelectedReceptionPassIndex(null);
     setComparisonScenarioA(null);
     setComparisonScenarioB(null);
   }
@@ -855,6 +858,7 @@ function FootballPitch() {
   function handleAttackDirectionChange(event) {
     const nextAttackDirection = event.target.value;
     setAttackDirection(nextAttackDirection);
+    setSelectedReceptionPassIndex(null);
     invalidateScenarioInsights();
 
     const previousJob = scenarioEvaluationJob.current;
@@ -904,6 +908,7 @@ function FootballPitch() {
 
     setScenarioResult(null);
     setSelectedScenarioIndex(null);
+    setSelectedReceptionPassIndex(null);
     setComparisonScenarioA(null);
     setComparisonScenarioB(null);
     setScenarioError("");
@@ -1249,6 +1254,22 @@ const selectedScenarioEvaluation =
   selectedScenarioIndex === null
     ? null
     : scenarioEvaluations[selectedScenarioIndex] ?? null;
+const selectedScenarioReceptions =
+  selectedScenarioEvaluation?.status === "success"
+    ? selectedScenarioEvaluation.evaluation.receptions
+    : [];
+const hasSelectedReception =
+  selectedScenarioReceptions.some(
+    (reception) => reception.pass_index === selectedReceptionPassIndex
+  );
+const effectiveSelectedReceptionPassIndex = hasSelectedReception
+  ? selectedReceptionPassIndex
+  : selectedScenarioReceptions[0]?.pass_index ?? null;
+const selectedReception =
+  selectedScenarioReceptions.find(
+    (reception) =>
+      reception.pass_index === effectiveSelectedReceptionPassIndex
+  ) ?? null;
 const selectedScenarioInsights =
   selectedScenarioIndex === null
     ? []
@@ -1291,6 +1312,11 @@ const selectedScenarioPasses =
       };
     })
     .filter((pass) => pass !== null) ?? [];
+
+function selectScenario(index) {
+  setSelectedScenarioIndex(index);
+  setSelectedReceptionPassIndex(null);
+}
 
 const passingLaneBlocker =
   selectedPassingOption?.blocker_number !== null &&
@@ -1578,7 +1604,7 @@ const pressureLevel =
                 selectedScenarioIndex === index ? " selected" : ""
               }`}
               aria-pressed={selectedScenarioIndex === index}
-              onClick={() => setSelectedScenarioIndex(index)}
+              onClick={() => selectScenario(index)}
             >
               <strong>
                 Scenario {index + 1} · {scenario.passes.length}{" "}
@@ -1683,14 +1709,51 @@ const pressureLevel =
                     </strong>
                   </div>
                 </div>
+                {selectedReception && (
+                  <div className="reception-focus-summary" aria-live="polite">
+                    <strong>
+                      Focus: Reception {selectedReception.pass_index} · Player #
+                      {selectedReception.receiver_number}
+                    </strong>
+                    <span>
+                      Distance magnitude:{" "}
+                      {Number.isFinite(
+                        selectedReception.nearest_defender_distance
+                      )
+                        ? `${selectedReception.nearest_defender_distance.toFixed(1)} units`
+                        : "Unavailable; no distance ring is shown."}
+                    </span>
+                    <span>
+                      The ring represents distance magnitude only; it does not
+                      identify the nearest defender&apos;s location or direction.
+                    </span>
+                  </div>
+                )}
                 <ol className="scenario-reception-list" aria-label="Reception evaluations">
-                  {selectedScenarioEvaluation.evaluation.receptions.map(
-                    (reception) => (
-                      <li key={`${reception.pass_index}-${reception.receiver_number}`}>
-                        <strong>
-                          Reception {reception.pass_index} · Player #
-                          {reception.receiver_number}
-                        </strong>
+                  {selectedScenarioReceptions.map((reception) => {
+                    const isFocused =
+                      reception.pass_index ===
+                      effectiveSelectedReceptionPassIndex;
+
+                    return (
+                      <li
+                        key={`${reception.pass_index}-${reception.receiver_number}`}
+                        className={isFocused ? "selected" : ""}
+                      >
+                        <button
+                          type="button"
+                          className="scenario-reception-focus"
+                          aria-pressed={isFocused}
+                          onClick={() =>
+                            setSelectedReceptionPassIndex(reception.pass_index)
+                          }
+                        >
+                          <strong>
+                            Reception {reception.pass_index} · Player #
+                            {reception.receiver_number}
+                          </strong>
+                          <span>{isFocused ? "Focused" : "Focus reception"}</span>
+                        </button>
                         <span>
                           Receiver position: (
                           {reception.receiver_position.x.toFixed(1)},{" "}
@@ -1703,13 +1766,17 @@ const pressureLevel =
                         </span>
                         <span>
                           Nearest defender:{" "}
-                          {reception.nearest_defender_distance === null
-                            ? "N/A"
-                            : `${reception.nearest_defender_distance.toFixed(1)} units`}
+                          {Number.isFinite(
+                            reception.nearest_defender_distance
+                          )
+                            ? `${reception.nearest_defender_distance.toFixed(1)} units`
+                            : "N/A"}
                           {" · "}Average:{" "}
-                          {reception.average_defender_distance === null
-                            ? "N/A"
-                            : `${reception.average_defender_distance.toFixed(1)} units`}
+                          {Number.isFinite(
+                            reception.average_defender_distance
+                          )
+                            ? `${reception.average_defender_distance.toFixed(1)} units`
+                            : "N/A"}
                           {" · "}Defenders measured: {reception.defender_count}
                         </span>
                         <span>
@@ -1746,8 +1813,8 @@ const pressureLevel =
                           </ul>
                         )}
                       </li>
-                    )
-                  )}
+                    );
+                  })}
                 </ol>
               </>
             )}
@@ -1786,6 +1853,26 @@ const pressureLevel =
           <span><i className="legend-line" />Selected lane</span>
           <span><i className="legend-line blocked" />Potentially blocked</span>
         </div>
+        {selectedReception && (
+          <div className="reception-visualization-legend" aria-label="Reception visualization legend">
+            <span>
+              <i className="legend-ring receiver" />
+              Selected receiver
+            </span>
+            <span>
+              <i className="legend-ring available" />
+              Available teammate
+            </span>
+            <span>
+              <i className="legend-ring usable" />
+              Geometrically usable option
+            </span>
+            <span>
+              <i className="legend-ring distance" />
+              Distance magnitude only
+            </span>
+          </div>
+        )}
         <div className="pitch-container">
         <svg
           ref={svgRef}
@@ -2018,6 +2105,39 @@ const pressureLevel =
             </g>
           )}
 
+          {selectedReception && (
+            <g pointerEvents="none" aria-hidden="true">
+              {Number.isFinite(
+                selectedReception.nearest_defender_distance
+              ) &&
+                selectedReception.nearest_defender_distance > 0 && (
+                  <circle
+                    cx={selectedReception.receiver_position.x}
+                    cy={selectedReception.receiver_position.y}
+                    r={selectedReception.nearest_defender_distance}
+                    fill="none"
+                    stroke="#F4E58A"
+                    strokeWidth="2"
+                    opacity="0.85"
+                  />
+                )}
+              {selectedReception.nearest_defender_distance === 0 && (
+                <circle
+                  cx={selectedReception.receiver_position.x}
+                  cy={selectedReception.receiver_position.y}
+                  r="4"
+                  fill="#F4E58A"
+                />
+              )}
+              <path
+                d={`M ${selectedReception.receiver_position.x - 8} ${selectedReception.receiver_position.y} H ${selectedReception.receiver_position.x + 8} M ${selectedReception.receiver_position.x} ${selectedReception.receiver_position.y - 8} V ${selectedReception.receiver_position.y + 8}`}
+                fill="none"
+                stroke="#75E3F4"
+                strokeWidth="2.5"
+              />
+            </g>
+          )}
+
           {/* Ball */}
           <Ball
             x={ballPosition.x}
@@ -2030,6 +2150,21 @@ const pressureLevel =
             <Player
               key={`${player.team}-${player.number}`}
               {...player}
+              receptionHighlight={
+                selectedReception && player.team === "build-up"
+                  ? player.number === selectedReception.receiver_number
+                    ? "receiver"
+                    : selectedReception.usable_passing_options.includes(
+                          player.number
+                        )
+                      ? "usable"
+                      : selectedReception.available_teammates.includes(
+                            player.number
+                          )
+                        ? "available"
+                        : null
+                  : null
+              }
               onPointerDown={handlePlayerPointerDown}
             />
           ))}
