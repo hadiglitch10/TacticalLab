@@ -7,6 +7,7 @@ function Player({ number, team, x, y, onPointerDown, receptionHighlight, recepti
     available: { stroke: "#F4C95D", strokeDasharray: "3 4" },
     usable: { stroke: "#D895FF" },
     receiver: { stroke: "#75E3F4" },
+    passer: { stroke: "#F4C95D", strokeDasharray: "4 3" },
   };
   const highlightStyle = highlightStyles[receptionHighlight];
 
@@ -20,10 +21,16 @@ function Player({ number, team, x, y, onPointerDown, receptionHighlight, recepti
         <circle
           cx={x}
           cy={y}
-          r={receptionHighlight === "receiver" ? 25 : 24}
+          r={
+            receptionHighlight === "receiver"
+              ? 25
+              : receptionHighlight === "passer"
+                ? 27
+                : 24
+          }
           fill="none"
           stroke={highlightStyle.stroke}
-          strokeWidth={receptionHighlight === "receiver" ? 3 : 2.5}
+          strokeWidth={receptionHighlight === "receiver" || receptionHighlight === "passer" ? 3 : 2.5}
           strokeDasharray={highlightStyle.strokeDasharray}
           pointerEvents="none"
         />
